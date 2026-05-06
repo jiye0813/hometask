@@ -55,9 +55,8 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
 .map-area { position:absolute; inset:0; z-index:1; overflow:hidden; }
 .map-bg {
   width:100%; height:100%;
-  object-fit:cover; object-position:center top;
+  object-fit:cover; object-position:65% 40%; transform:scale(1.25); transform-origin:65% 40%;
   filter:brightness(0.82) saturate(1.1);
-  transform:scale(1.02);
 }
 .map-area::after {
   content:''; position:absolute; inset:0;
@@ -84,10 +83,10 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
   position:absolute; bottom:0; left:0;
   width:calc(100% - 290px); z-index:20;
   background:linear-gradient(180deg,transparent 0%,rgba(4,8,4,0.97) 40%);
-  padding:16px 28px 20px;
+  padding:24px 28px 24px;
 }
-.milestone-label { font-size:12px; color:var(--text-muted); margin-bottom:10px; letter-spacing:0.5px; }
-.milestone-track { position:relative; height:6px; background:rgba(255,255,255,0.08); border-radius:999px; margin-bottom:10px; }
+.milestone-label { font-size:14px; color:var(--text-muted); margin-bottom:14px; letter-spacing:0.5px; }
+.milestone-track { position:relative; height:9px; background:rgba(255,255,255,0.08); border-radius:999px; margin-bottom:14px; }
 .milestone-fill {
   height:100%; border-radius:999px;
   background:linear-gradient(90deg,#6b4e1a,var(--gold),var(--gold-light));
@@ -96,7 +95,7 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
 }
 .milestone-dot {
   position:absolute; top:50%; transform:translateY(-50%);
-  width:12px; height:12px; border-radius:50%; border:2px solid;
+  width:16px; height:16px; border-radius:50%; border:2px solid;
   background:#0a0f0a; cursor:pointer; transition:transform 0.2s;
 }
 .milestone-dot:hover { transform:translateY(-50%) scale(1.3); }
@@ -107,11 +106,11 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
 @keyframes dot-pulse { 0%,100%{box-shadow:0 0 0 0 rgba(200,168,75,0.5)} 50%{box-shadow:0 0 0 6px rgba(200,168,75,0)} }
 .milestone-labels { display:flex; justify-content:space-between; }
 .milestone-item { display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
-.milestone-num { font-family:'Black Han Sans',sans-serif; font-size:13px; }
+.milestone-num { font-family:'Black Han Sans',sans-serif; font-size:15px; }
 .milestone-item.passed .milestone-num { color:var(--gold); }
 .milestone-item.active-ms .milestone-num { color:var(--gold-light); }
 .milestone-item.locked-ms .milestone-num { color:rgba(255,255,255,0.25); }
-.milestone-reward { font-size:10px; color:var(--text-muted); white-space:nowrap; }
+.milestone-reward { font-size:12px; color:var(--text-muted); white-space:nowrap; margin-top:2px; }
 .milestone-item.passed .milestone-reward { color:rgba(200,168,75,0.7); }
 
 /* SIDEBAR */
@@ -301,35 +300,147 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
 <!-- MAP -->
 <div class="map-area">
   <img id="map-bg" class="map-bg" alt="Paldexia Map">
-  <div class="fog-region" style="left:3vw;bottom:10vh;width:20vw;height:26vh;">
-    <span class="fog-icon">🌀</span>
-    <span class="fog-lock">🔒</span>
-    <span class="fog-text">??? 구역</span>
+
+
+  <!-- Cloud overlay: 마커 주변만 선명하게, 바깥은 구름 -->
+  <div id="cloud-overlay" style="position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden;">
+    <canvas id="cloud-canvas" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>
   </div>
-</div>
+  <script>
+  (function(){
+    function rng(seed){ let s=seed+1; return function(){ s=(s*16807)%2147483647; return (s-1)/2147483646; }; }
+
+    function drawCloud(){
+      const canvas = document.getElementById('cloud-canvas');
+      const W = canvas.offsetWidth, H = canvas.offsetHeight;
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      const cx = W * 0.61, cy = H * 0.60;
+      const clearR = Math.min(W,H) * 0.28;
+
+      // 1) 흰 구름 블롭 — 불규칙하게 경계 주변에 집중 배치
+      const rand = rng(17);
+      const cloudLayers = [
+        { n:50, minR:90,  maxR:210, alpha:0.55, color:'215,228,238' },
+        { n:45, minR:70,  maxR:160, alpha:0.65, color:'235,242,248' },
+        { n:40, minR:50,  maxR:120, alpha:0.72, color:'245,250,255' },
+        { n:25, minR:35,  maxR:85,  alpha:0.65, color:'255,255,255'  },
+      ];
+
+      cloudLayers.forEach(({n,minR,maxR,alpha,color})=>{
+        for(let i=0;i<n;i++){
+          let x,y,dist,tries=0;
+          do {
+            x = rand()*W; y = rand()*H;
+            dist = Math.hypot(x-cx, y-cy);
+            tries++;
+          } while(dist < clearR*0.85 && tries<30);
+
+          const r2 = minR + rand()*(maxR-minR);
+          // 경계 근처(clearR~clearR*2)에 더 불투명하게
+          const borderBoost = dist < clearR*2.2 ? 1.0 : 0.7;
+          const fade = Math.min(1, Math.max(0,(dist-clearR*0.7)/(clearR*0.9)));
+          const g = ctx.createRadialGradient(x,y,0,x,y,r2);
+          g.addColorStop(0,   `rgba(${color},${Math.min(0.95,alpha*fade*borderBoost).toFixed(2)})`);
+          g.addColorStop(0.45,`rgba(${color},${Math.min(0.8,alpha*fade*borderBoost*0.55).toFixed(2)})`);
+          g.addColorStop(1,   `rgba(${color},0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x,y,r2,0,Math.PI*2); ctx.fill();
+        }
+      });
+
+      // 2) 구름 아랫면 그림자
+      const rand2 = rng(55);
+      for(let i=0;i<20;i++){
+        let x,y,dist,tries=0;
+        do {
+          x = rand2()*W; y = rand2()*H;
+          dist = Math.hypot(x-cx, y-cy);
+          tries++;
+        } while(dist < clearR*1.1 && tries<30);
+        const r2 = 60+rand2()*120;
+        const fade = Math.min(1,(dist-clearR)/(clearR));
+        const g = ctx.createRadialGradient(x,y+r2*0.25,0, x,y,r2);
+        g.addColorStop(0, `rgba(90,120,150,${(0.22*fade).toFixed(2)})`);
+        g.addColorStop(1, 'rgba(90,120,150,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(x,y,r2,0,Math.PI*2); ctx.fill();
+      }
+
+      // 3) 별빛 반짝이
+      const rand3 = rng(88);
+      for(let i=0;i<55;i++){
+        let x,y,dist,tries=0;
+        do {
+          x = rand3()*W; y = rand3()*H;
+          dist = Math.hypot(x-cx,y-cy);
+          tries++;
+        } while(dist < clearR*1.4 && tries<20);
+        const size = 0.8+rand3()*2.2;
+        const bright = 0.25+rand3()*0.65;
+        ctx.fillStyle = `rgba(255,255,255,${bright.toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(x,y,size,0,Math.PI*2); ctx.fill();
+        if(rand3()>0.55){
+          ctx.strokeStyle=`rgba(255,255,255,${(bright*0.35).toFixed(2)})`;
+          ctx.lineWidth=0.5;
+          ctx.beginPath(); ctx.moveTo(x-size*3,y); ctx.lineTo(x+size*3,y); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x,y-size*3); ctx.lineTo(x,y+size*3); ctx.stroke();
+        }
+      }
+
+      // 4) 중심 홀 — 불규칙한 워프 경계로 자연스럽게
+      // 여러 개의 겹친 radial gradient로 울퉁불퉁한 경계 흉내
+      const rand4 = rng(33);
+      for(let i=0;i<16;i++){
+        const angle = (i/16)*Math.PI*2;
+        const wobble = 0.82 + rand4()*0.36; // 0.82~1.18 불규칙
+        const rx = cx + Math.cos(angle)*clearR*wobble*0.6;
+        const ry = cy + Math.sin(angle)*clearR*wobble*0.6;
+        const gr = clearR*(0.7+rand4()*0.5);
+        const hole = ctx.createRadialGradient(rx,ry,gr*0.3, rx,ry,gr);
+        hole.addColorStop(0,  'rgba(0,0,0,1)');
+        hole.addColorStop(0.6,'rgba(0,0,0,0.8)');
+        hole.addColorStop(1,  'rgba(0,0,0,0)');
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = hole;
+        ctx.beginPath(); ctx.arc(rx,ry,gr,0,Math.PI*2); ctx.fill();
+      }
+      // 중심부 완전히 투명하게
+      const centerHole = ctx.createRadialGradient(cx,cy,clearR*0.3, cx,cy,clearR*0.7);
+      centerHole.addColorStop(0,'rgba(0,0,0,1)');
+      centerHole.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle = centerHole;
+      ctx.beginPath(); ctx.arc(cx,cy,clearR*0.75,0,Math.PI*2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+
+      // 5) 림라이트 (경계 안쪽 발광)
+      const rim = ctx.createRadialGradient(cx,cy,clearR*0.6, cx,cy,clearR*1.2);
+      rim.addColorStop(0,   'rgba(255,255,255,0)');
+      rim.addColorStop(0.55,'rgba(240,248,255,0.18)');
+      rim.addColorStop(1,   'rgba(240,248,255,0)');
+      ctx.fillStyle = rim;
+      ctx.beginPath(); ctx.arc(cx,cy,clearR*1.3,0,Math.PI*2); ctx.fill();
+    }
+
+    if(document.readyState==='loading'){
+      document.addEventListener('DOMContentLoaded',drawCloud);
+    } else { drawCloud(); }
+    window.addEventListener('resize',drawCloud);
+  })();
+  </script>t>t>
 
 <!-- MAP MARKERS -->
 <div class="map-markers">
   <!-- Named markers -->
-  <div class="map-marker" style="left:19%;top:22%" onclick="showTip('tip-forest',event)">
-    <div class="marker-icon">🌲</div>
-    <div class="marker-label">에버그린 숲 ✓</div>
-  </div>
-  <div class="map-marker" style="left:38%;top:57%" onclick="showTip('tip-volcano',event)">
-    <div class="marker-icon">🌋</div>
-    <div class="marker-label">이그니아 화산 ✗</div>
-  </div>
-  <div class="map-marker" style="left:54%;top:43%" onclick="showTip('tip-harbor',event)">
-    <div class="marker-icon">⛵</div>
-    <div class="marker-label">아쿠아리아 항구 ✓</div>
-  </div>
-  <div class="map-marker" style="left:31%;top:13%" onclick="showTip('tip-snow',event)">
-    <div class="marker-icon locked-marker">❄️</div>
-    <div class="marker-label">🔒 프로스티아 설원</div>
-  </div>
-  <div class="map-marker" style="left:62%;top:29%" onclick="showTip('tip-desert',event)">
-    <div class="marker-icon locked-marker">🏜️</div>
-    <div class="marker-label">🔒 사하란 사막</div>
+  <div class="map-marker" style="left:61%;top:60%" onclick="showTip('tip-volcano',event)">
+    <div class="marker-icon" style="background:rgba(8,18,30,0.9);border-color:rgba(140,180,255,0.7);box-shadow:0 0 14px rgba(0,0,0,0.7),0 0 10px rgba(100,160,255,0.3);">
+  <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <polygon points="11,2 20,11 11,20 2,11" fill="rgba(180,215,255,0.15)" stroke="rgba(200,230,255,0.9)" stroke-width="1.2"/>
+    <polygon points="11,5 17,11 11,17 5,11" fill="rgba(255,255,255,0.9)"/>
+    <path d="M4,11 L2,9 M4,11 L2,13 M18,11 L20,9 M18,11 L20,13" stroke="rgba(200,230,255,0.8)" stroke-width="1" stroke-linecap="round"/>
+  </svg>
+</div>
+    <div class="marker-label">시초의 대지</div>
   </div>
 </div>
 
@@ -349,7 +460,7 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
 </div>
 <div class="tooltip-popup" id="tip-volcano">
   <button class="tip-close" onclick="closeTip('tip-volcano')">✕</button>
-  <div class="tip-header"><span class="tip-icon">🌋</span><span class="tip-title">이그니아 화산 보스</span></div>
+  <div class="tip-header"><span class="tip-icon">🌋</span><span class="tip-title">시초의 대지</span></div>
   <div class="tip-desc">화산의 군주 마그마팰을 처치하세요. 달성 시 설원 구역이 공개됩니다!</div>
   <div class="tip-rewards">
     <span class="tip-reward-chip chip-gold">🪙 20,000 골드</span>
@@ -403,22 +514,22 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
     <div class="milestone-dot passed"     style="left:25%" onclick="showToast('✅ 500만 달성! 한정 팰 스킨 지급 예정')"></div>
     <div class="milestone-dot active-dot" style="left:50%" onclick="showToast('🔥 1500만 달성 시 한정 팰 알 지급!')"></div>
     <div class="milestone-dot locked"     style="left:66%"></div>
-    <div class="milestone-dot locked"     style="left:100%"></div>
+    <div class="milestone-dot locked"     style="left:97%"></div>
   </div>
-  <div class="milestone-labels">
-    <div class="milestone-item passed"    onclick="showToast('✅ 500만 달성 완료!')">
+  <div style="position:relative;height:36px;margin-top:4px;">
+    <div class="milestone-item passed" style="position:absolute;left:25%;transform:translateX(-50%);text-align:center;" onclick="showToast('✅ 500만 달성 완료!')">
       <span class="milestone-num">500만</span>
       <span class="milestone-reward">한정 팰 스킨</span>
     </div>
-    <div class="milestone-item active-ms" onclick="showToast('🔥 1500만을 향해 달려가는 중!')">
+    <div class="milestone-item active-ms" style="position:absolute;left:50%;transform:translateX(-50%);text-align:center;" onclick="showToast('🔥 1500만을 향해 달려가는 중!')">
       <span class="milestone-num">1500만</span>
       <span class="milestone-reward">한정 팰 알</span>
     </div>
-    <div class="milestone-item locked-ms">
+    <div class="milestone-item locked-ms" style="position:absolute;left:66%;transform:translateX(-50%);text-align:center;">
       <span class="milestone-num">2000만</span>
       <span class="milestone-reward">한정 무기 설계도</span>
     </div>
-    <div class="milestone-item locked-ms">
+    <div class="milestone-item locked-ms" style="position:absolute;left:97%;transform:translateX(-50%);text-align:center;">
       <span class="milestone-num">3000만</span>
       <span class="milestone-reward">1위 국가 전용 맵</span>
     </div>
@@ -489,9 +600,9 @@ html, body { width:100%; height:100%; overflow:hidden; background:#060c06; font-
         <div class="creator-pct-bar"><div class="creator-pct-fill" style="width:74%"></div></div>
         <div class="creator-pct-text">74%</div>
       </div>
-      <div class="creator-card" onclick="showToast('점착맨 채널로 이동합니다')">
+      <div class="creator-card" onclick="showToast('침착맨 채널로 이동합니다')">
         <div class="creator-avatar" style="background:radial-gradient(circle,#5a2a7a,#3a1a50);border:2px solid #9050d0">🎯</div>
-        <div class="creator-name">점착맨</div>
+        <div class="creator-name">침착맨</div>
         <div class="creator-pct-bar"><div class="creator-pct-fill" style="width:69%"></div></div>
         <div class="creator-pct-text">69%</div>
       </div>
@@ -536,7 +647,7 @@ document.getElementById('map-bg').src  = 'data:image/webp;base64,' + MAP_B64;
 
 // Countdown
 function updateCountdown() {
-  const end = new Date('2025-06-15T23:59:59');
+  const end = new Date('2026-06-05T23:59:59');
   let diff = Math.max(0, end - Date.now()) / 1000;
   const d = Math.floor(diff/86400); diff %= 86400;
   const h = Math.floor(diff/3600);  diff %= 3600;
